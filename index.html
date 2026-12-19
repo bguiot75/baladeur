@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#d9d9d9">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Baladeur">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
 <title>Baladeur</title>
@@ -66,6 +70,10 @@
     background:linear-gradient(#69a4ee,#2b66c8); border:1px solid #1f4f9c; }
   .imp .track { margin:12px 0 6px; }
   .imp small { display:block; color:#666; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .imp .opt { margin:0 -14px; text-align:left; padding-left:14px; }
+  .imp .note { font-size:13px; color:#555; margin-top:10px; }
+  .imp .last { font-size:13px; color:#2b66c8; font-weight:bold; }
+  .npTxt .q { display:block; font-size:11px; color:#2b66c8; margin-top:8px; font-weight:bold; }
 
   /* ---------- Molette ---------- */
   #wheelBox { flex:1; width:100%; display:flex; align-items:center; justify-content:center; min-height:0; }
@@ -100,7 +108,7 @@
     </div>
   </div>
 </div>
-<input id="fi" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav" multiple>
+<input id="fi" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,audio/flac,audio/x-flac" multiple>
 
 <script>
 'use strict';
@@ -212,13 +220,74 @@ function parseMP4(b, t) {
     });
   }); });
 }
+/* FLAC : blocs de métadonnées (commentaires Vorbis + image), lus bloc par bloc sans charger tout le fichier */
+const u32le = (b, p) => (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16)) + b[p + 3] * 16777216;
+function parseVorbis(d, t) {
+  const dec = new TextDecoder('utf-8');
+  let p = 4 + u32le(d, 0);
+  const n = u32le(d, p); p += 4;
+  for (let i = 0; i < n && p + 4 <= d.length; i++) {
+    const l = u32le(d, p); p += 4;
+    const s = dec.decode(d.subarray(p, p + l)); p += l;
+    const k = s.indexOf('='); if (k < 0) continue;
+    const key = s.slice(0, k).toUpperCase(), v = s.slice(k + 1).trim();
+    if (key === 'TITLE' && !t.title) t.title = v;
+    else if (key === 'ARTIST' && !t.artist) t.artist = v;
+    else if (key === 'ALBUMARTIST' && !t.albumArtist) t.albumArtist = v;
+    else if (key === 'ALBUM' && !t.album) t.album = v;
+    else if (key === 'TRACKNUMBER' && !t.track) t.track = parseInt(v, 10) || 0;
+  }
+}
+function parsePicture(d, t) {
+  const kind = u32(d, 0); let p = 4;
+  const ml = u32(d, p); p += 4;
+  const mime = str(d, p, ml) || 'image/jpeg'; p += ml;
+  const dl = u32(d, p); p += 4 + dl + 16;           // description, puis largeur/hauteur/profondeur/couleurs
+  const len = u32(d, p); p += 4;
+  if (p + len > d.length) return;
+  if (!t.cover || (kind === 3 && !t.front)) {        // on préfère la pochette « avant »
+    t.cover = { mime, data:d.subarray(p, p + len) }; t.front = kind === 3;
+  }
+}
+function parseStreamInfo(d, t) {   // qualité : fréquence, résolution
+  if (d.length < 18) return;
+  const rate = (d[10] << 12) | (d[11] << 4) | (d[12] >> 4);
+  const bits = (((d[12] & 1) << 4) | (d[13] >> 4)) + 1;
+  if (rate) t.quality = 'FLAC · ' + bits + ' bits · ' + String(+(rate / 1000).toFixed(1)).replace('.', ',') + ' kHz';
+}
+async function parseFLAC(file, t, start) {
+  let p = start + 4;
+  for (let n = 0; n < 128 && p + 4 <= file.size; n++) {
+    const h = new Uint8Array(await file.slice(p, p + 4).arrayBuffer());
+    const last = h[0] & 0x80, type = h[0] & 0x7F, len = (h[1] << 16) | (h[2] << 8) | h[3];
+    if (type === 0 || type === 4 || type === 6) {
+      const d = new Uint8Array(await file.slice(p + 4, p + 4 + len).arrayBuffer());
+      if (type === 0) parseStreamInfo(d, t); else if (type === 4) parseVorbis(d, t); else parsePicture(d, t);
+    }
+    p += 4 + len;
+    if (last) break;
+  }
+}
+const isFLAC = f => /\.flac$/i.test(f.name) || /flac/i.test(f.type);
+const mimeOf = f => f.type || (isFLAC(f) ? 'audio/flac' : /\.m4a$/i.test(f.name) ? 'audio/mp4' : /\.wav$/i.test(f.name) ? 'audio/wav' : 'audio/mpeg');
+const canFLAC = () => !!new Audio().canPlayType('audio/flac');
+function qualityOf(t) {
+  if (t.quality) return t.quality;
+  const m = (t.type || '') + ' ' + (t.name || '');
+  return /flac/i.test(m) ? 'FLAC' : /mp4|m4a|aac/i.test(m) ? 'AAC' : /wav/i.test(m) ? 'WAV' : 'MP3';
+}
+
 async function readTags(file) {
   const t = { title:'', artist:'', albumArtist:'', album:'', track:0, cover:null };
   try {
     const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-    if (str(head, 0, 3) === 'ID3') {
+    if (str(head, 0, 4) === 'fLaC') await parseFLAC(file, t, 0);
+    else if (str(head, 0, 3) === 'ID3') {
       const size = syncsafe(head, 6);
       parseID3(new Uint8Array(await file.slice(0, 10 + size).arrayBuffer()), t);
+      // certains FLAC ont une étiquette ID3 devant
+      const after = 10 + size, sig = new Uint8Array(await file.slice(after, after + 4).arrayBuffer());
+      if (str(sig, 0, 4) === 'fLaC') await parseFLAC(file, t, after);
     } else if (str(head, 4, 4) === 'ftyp') {
       parseMP4(new Uint8Array(await file.arrayBuffer()), t);
     }
@@ -317,32 +386,70 @@ function artistsMenu() {
 }
 function artistMenu(name) {
   return screen(name, () => {
-    const mine = tracks.filter(t => t.artist === name);
-    const albums = uniq(mine.map(t => t.album));
-    return [{ label:'Tous les morceaux', chev:true, act:() => push(screen(name, () => songItems(byAlbumOrder(mine)))) }]
-      .concat(albums.map(a => ({ label:a, chev:true, act:() => push(screen(a, () => songItems(byAlbumOrder(mine.filter(t => t.album === a))))) })));
+    const mine = () => tracks.filter(t => t.artist === name);
+    const albums = uniq(mine().map(t => t.album));
+    return [{ label:'Tous les morceaux', chev:true, act:() => push(screen(name, () => songItems(byAlbumOrder(mine())))) }]
+      .concat(albums.map(a => ({ label:a, chev:true, act:() => push(albumScreen(a, () => mine().filter(t => t.album === a))) })));
   });
 }
 function albumsMenu() {
   return screen('Albums', () => {
     const albums = uniq(tracks.map(t => t.album));
     if (!albums.length) return [{ label:'Aucun album', dis:true }];
-    return albums.map(a => ({ label:a, chev:true, act:() => push(screen(a, () => songItems(byAlbumOrder(tracks.filter(t => t.album === a))))) }));
+    return albums.map(a => ({ label:a, chev:true, act:() => push(albumScreen(a, () => tracks.filter(t => t.album === a))) }));
   });
+}
+/* Un album : ses morceaux, puis « Supprimer… » en bas de liste */
+function albumScreen(title, getList) {
+  return screen(title, () => {
+    const list = byAlbumOrder(getList());
+    if (!list.length) return [{ label:'Aucun morceau', dis:true }];
+    return songItems(list).concat([{ label:'Supprimer…', chev:true, act:() => push(deleteMenu(title, getList)) }]);
+  });
+}
+function deleteMenu(title, getList) {
+  return screen('Supprimer', () => {
+    const list = byAlbumOrder(getList());
+    return [{ label:'Tout l’album', act:() => deleteTracks(list, 'tout l’album « ' + title + ' » (' + list.length + ' morceaux)') }]
+      .concat(list.map(t => ({ label:t.title, act:() => deleteTracks([t], '« ' + t.title + ' »') })));
+  });
+}
+async function deleteTracks(list, what) {
+  if (!confirm('Retirer ' + what + ' du Baladeur ?\nTes fichiers dans iCloud / Fichiers ne sont pas touchés.')) return;
+  const gone = new Set(list);
+  if (queue.some(t => gone.has(t))) stopAll();
+  for (const t of list) if (!t.session) await P(store('readwrite').delete(t.id));
+  tracks = tracks.filter(t => !gone.has(t)); reindex();
+  // on revient à la liste la plus proche qui existe encore
+  stack.pop();                                              // menu Supprimer
+  while (stack.length > 1 && cur().build && !cur().build().some(i => !i.dis)) stack.pop();
+  if (cur().build) { cur().items = cur().build(); cur().sel = Math.min(cur().sel, cur().items.length - 1); }
+  render(); updateEstimate();
 }
 const REPEAT = { off:'Non', all:'Tout', one:'Un' };
 function settingsMenu() {
   return screen('Réglages', () => {
-    const mb = Math.round(tracks.reduce((s, t) => s + (t.size || 0), 0) / 1048576);
+    const kept = tracks.filter(t => !t.session), sess = tracks.length - kept.length;
+    const mb = Math.round(kept.reduce((s, t) => s + (t.size || 0), 0) / 1048576);
+    const info = [{ label:'Musique gardée', val:kept.length + ' · ' + fmtMB(mb), dis:true }];
+    if (storageFree != null) info.push({ label:'Place restante', val:'≈ ' + fmtMB(storageFree), dis:true });
+    if (sess) info.push({ label:'Sans copie (cette session)', val:String(sess), dis:true });
     return [
       { label:'Aléatoire', val:settings.shuffle ? 'Oui' : 'Non', act:() => { settings.shuffle = !settings.shuffle; saveSettings(); refresh(); } },
       { label:'Répéter', val:REPEAT[settings.repeat], act:() => { settings.repeat = { off:'all', all:'one', one:'off' }[settings.repeat]; saveSettings(); refresh(); } },
       { label:'Clic de la molette', val:settings.click ? 'Oui' : 'Non', act:() => { settings.click = !settings.click; saveSettings(); refresh(); } },
       { label:'Façade', val:settings.face === 'noir' ? 'Noire' : 'Argent', act:() => { settings.face = settings.face === 'noir' ? 'argent' : 'noir'; saveSettings(); refresh(); } },
-      { label:tracks.length + ' morceaux · ' + mb + ' Mo', dis:true },
-      { label:'Effacer la bibliothèque', act:clearLibrary }
-    ];
+    ].concat(info, [{ label:'Effacer la bibliothèque', act:clearLibrary }]);
   });
+}
+/* Place : utilisée (somme des fichiers gardés) et restante (si l'iPhone sait l'estimer) */
+const fmtMB = mb => mb >= 1024 ? String(+(mb / 1024).toFixed(1)).replace('.', ',') + ' Go' : Math.round(mb) + ' Mo';
+let storageFree = null;
+function updateEstimate() {
+  if (!navigator.storage || !navigator.storage.estimate) return;
+  navigator.storage.estimate().then(e => {
+    if (e && e.quota) { storageFree = Math.max(0, (e.quota - (e.usage || 0)) / 1048576); if (cur().title === 'Réglages') refresh(); }
+  }).catch(() => {});
 }
 function refresh() { const s = cur(); if (s.build) s.items = s.build(); render(); }
 
@@ -382,7 +489,7 @@ function renderNow() {
   if (!t) { $('view').innerHTML = '<div class="imp"><p>Aucun morceau en lecture.</p></div>'; return; }
   $('view').innerHTML = '<div class="np"><div class="npTop">' + (qi + 1) + ' sur ' + queue.length + '</div>' +
     '<div class="npMain"><div class="npCover">' + coverHTML(t) + '</div><div class="npTxt"><b>' + esc(t.title) + '</b>' +
-    '<span>' + esc(t.artist) + '</span><span>' + esc(t.album) + '</span></div></div>' +
+    '<span>' + esc(t.artist) + '</span><span>' + esc(t.album) + '</span><small class="q">' + esc(qualityOf(t)) + '</small></div></div>' +
     '<div class="npProg"><div class="track"><i id="pf"></i></div><div class="times"><span id="pt0"></span><span id="pt1"></span></div></div></div>';
   updateProgress();
 }
@@ -396,36 +503,57 @@ function updateProgress() {
 function openNow() { if (cur().kind !== 'now') push(screen('En lecture', null, { kind:'now' })); else render(); }
 
 /* ================= Import depuis l'app Fichiers ================= */
-let importing = null;
-function importScreen() { return screen('Ajouter', null, { kind:'import' }); }
+/* Deux modes : « Garder » copie la musique dans le Baladeur (écoute sans réseau),
+   « Sans copier » la lit directement, sans rien stocker, le temps de la session. */
+let importing = null, importKeep = true, sessionN = 0;
+const IMPORT_OPTS = [
+  { label:'Garder dans le Baladeur', keep:true, note:'Copié dans l’app : écoute sans réseau, mais prend de la place (≈ 500 Mo par album FLAC).' },
+  { label:'Écouter sans copier', keep:false, note:'Rien n’est stocké (0 Mo). À rechoisir à chaque ouverture du Baladeur.' }
+];
+function importScreen() { return screen('Ajouter', null, { kind:'import', sel:0 }); }
+function chooseImport(k) { importKeep = IMPORT_OPTS[k].keep; $('fi').click(); }
 function renderImport() {
   let h = '<div class="imp">';
   if (importing) {
-    h += '<p><b>Import ' + importing.i + ' / ' + importing.n + '</b></p><div class="track"><i style="width:' +
-      (100 * importing.i / importing.n) + '%"></i></div><small>' + esc(importing.name) + '</small>';
+    h += '<p><b>' + (importing.keep ? 'Import' : 'Ouverture') + ' ' + importing.i + ' / ' + importing.n + '</b> · ' + fmtMB(importing.mb) + '</p>' +
+      '<div class="track"><i style="width:' + (100 * importing.i / importing.n) + '%"></i></div><small>' + esc(importing.name) + '</small>';
   } else {
-    h += '<p>Choisis tes morceaux (MP3, M4A, AAC) dans l’app <b>Fichiers</b>.<br>Ils restent ensuite dans le Baladeur.</p>' +
-      '<label for="fi" class="btn">Choisir des fichiers…</label>';
-    if (importScreen.last) h += '<p style="margin-top:14px">' + esc(importScreen.last) + '</p>';
+    const s = cur();
+    h += '<p>Morceaux MP3, M4A, AAC ou FLAC, depuis l’app <b>Fichiers</b> :</p>';
+    IMPORT_OPTS.forEach((o, k) => { h += '<div class="row opt' + (k === s.sel ? ' sel' : '') + '" data-k="' + k + '">' + esc(o.label) + '</div>'; });
+    h += '<p class="note">' + esc(IMPORT_OPTS[s.sel].note) + '</p>';
+    if (importScreen.last) h += '<p class="last">' + esc(importScreen.last) + '</p>';
   }
   $('view').innerHTML = h + '</div>';
+  $('view').querySelectorAll('.opt').forEach(el => { el.onclick = () => { cur().sel = +el.dataset.k; chooseImport(cur().sel); }; });
 }
-$('fi').addEventListener('change', () => { const f = Array.from($('fi').files || []); $('fi').value = ''; if (f.length) importFiles(f); });
-async function importFiles(files) {
-  let added = 0, dup = 0, failed = 0, full = false;
+$('fi').addEventListener('change', () => { const f = Array.from($('fi').files || []); $('fi').value = ''; if (f.length) importFiles(f, importKeep); });
+async function importFiles(files, keep) {
+  if (keep === undefined) keep = true;
+  let added = 0, dup = 0, failed = 0, noflac = 0, full = false;
+  const totalMB = files.reduce((s, f) => s + f.size, 0) / 1048576;
+  if (keep) {
+    // demande à l'iPhone de ne pas effacer la musique gardée (si possible)
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+    if (storageFree != null && totalMB > storageFree &&
+        !confirm(fmtMB(totalMB) + ' à copier, mais il reste environ ' + fmtMB(storageFree) + '.\nContinuer quand même ?')) return;
+  }
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    importing = { i:i + 1, n:files.length, name:f.name };
+    importing = { i:i + 1, n:files.length, name:f.name, mb:totalMB, keep };
     if (cur().kind === 'import') renderImport();
     if (tracks.some(t => t.name === f.name && t.size === f.size)) { dup++; continue; }
+    if (isFLAC(f) && !canFLAC()) { noflac++; continue; }
     try {
       const tg = await readTags(f);
       const cover = await shrinkCover(tg.cover);
-      const rec = { title:tg.title, artist:tg.artist, album:tg.album, track:tg.track, cover, file:f, name:f.name, size:f.size, type:f.type, added:Date.now() };
+      const rec = { title:tg.title, artist:tg.artist, album:tg.album, track:tg.track, cover, file:f, name:f.name, size:f.size,
+        type:mimeOf(f), quality:tg.quality || '', added:Date.now() };
+      if (!keep) { rec.id = 's' + (++sessionN); rec.session = true; tracks.push(rec); added++; continue; }
       try { rec.id = await P(store('readwrite').add(rec)); }
       catch (e) {   // certains iPhone refusent de stocker un « File » : on le recopie en Blob
         if (e && e.name === 'QuotaExceededError') throw e;
-        rec.file = new Blob([await f.arrayBuffer()], { type:f.type || 'audio/mpeg' });
+        rec.file = new Blob([await f.arrayBuffer()], { type:mimeOf(f) });
         rec.id = await P(store('readwrite').add(rec));
       }
       tracks.push(rec); added++;
@@ -434,9 +562,10 @@ async function importFiles(files) {
       if (e && e.name === 'QuotaExceededError') { full = true; break; }
     }
   }
-  importing = null; reindex();
-  importScreen.last = added + ' ajouté' + (added > 1 ? 's' : '') + (dup ? ' · ' + dup + ' déjà présent' + (dup > 1 ? 's' : '') : '') +
-    (failed ? ' · ' + failed + ' illisible' + (failed > 1 ? 's' : '') : '') + (full ? ' · stockage plein' : '');
+  importing = null; reindex(); updateEstimate();
+  importScreen.last = added + (keep ? ' gardé' : ' prêt') + (added > 1 ? 's' : '') + (keep ? '' : ' (sans copie)') + (dup ? ' · ' + dup + ' déjà présent' + (dup > 1 ? 's' : '') : '') +
+    (failed ? ' · ' + failed + ' illisible' + (failed > 1 ? 's' : '') : '') +
+    (noflac ? ' · ' + noflac + ' FLAC non pris en charge par ce téléphone' : '') + (full ? ' · stockage plein' : '');
   if (cur().kind === 'import') renderImport(); else render();
 }
 async function clearLibrary() {
@@ -545,6 +674,9 @@ function rotate(dir) {
   if (s.kind === 'list') {
     const n = Math.max(0, Math.min(s.items.length - 1, s.sel + dir));
     if (n !== s.sel) { s.sel = n; clickSound(); render(); }
+  } else if (s.kind === 'import' && !importing) {
+    const n = Math.max(0, Math.min(IMPORT_OPTS.length - 1, s.sel + dir));
+    if (n !== s.sel) { s.sel = n; clickSound(); render(); }
   } else if (s.kind === 'now' && queue.length && au.duration) {   // en lecture : la molette avance / recule
     au.currentTime = Math.max(0, Math.min(au.duration - 0.5, au.currentTime + dir * 5));
     clickSound(); updateProgress();
@@ -554,7 +686,7 @@ function select() {
   const s = cur();
   if (s.kind === 'list') { const it = s.items[s.sel]; if (it && !it.dis && it.act) it.act(); }
   else if (s.kind === 'now') togglePlay();
-  else if (s.kind === 'import' && !importing) $('fi').click();
+  else if (s.kind === 'import' && !importing) chooseImport(s.sel);
 }
 const BUTTONS = { menu:back, next:() => next(false), prev, play:togglePlay };
 
@@ -621,7 +753,7 @@ setInterval(clock, 15000); clock();
 openDB().then(() => P(store('readonly').getAll())).then(all => {
   tracks = all || []; reindex();
   stack = [mainMenu()]; stack[0].items = stack[0].build();
-  layout(); restoreState();
+  layout(); restoreState(); updateEstimate();
   if (!tracks.length) { stack[0].sel = stack[0].items.findIndex(i => i.label === 'Importer'); render(); }   // bibliothèque vide : on propose « Ajouter de la musique »
 }).catch(() => {
   stack = [screen('Baladeur', () => [{ label:'Stockage indisponible', dis:true }, { label:'(navigation privée ?)', dis:true }])];
