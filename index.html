@@ -119,6 +119,7 @@
   .lockMsg { position:absolute; top:50%; left:50%; width:110px; margin:-45px 0 0 -55px; padding:12px 0; border-radius:10px;
     background:rgba(0,0,0,.72); color:#fff; text-align:center; font-size:13px; font-weight:bold; z-index:50; pointer-events:none; }
   .lockMsg svg { width:26px; height:32px; display:block; margin:0 auto 6px; }
+  .ghost { position:absolute; left:0; right:0; overflow:hidden; background:#fff; pointer-events:none; z-index:5; }
   #face, #face * { touch-action:none; }   /* pas de zoom ni de défilement de la page */
   #fi { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
 </style>
@@ -376,10 +377,10 @@ const coverHTML = t => { const u = coverURL(t); return u ? '<img src="' + u + '"
 /* ================= Écrans (menus) ================= */
 let stack = [];
 function screen(title, build, opts) { return Object.assign({ kind:'list', title, build, items:[], sel:0, top:0, split:false }, opts || {}); }
-function push(s) { if (s.build) s.items = s.build(); stack.push(s); render(); }
+function push(s) { if (s.build) s.items = s.build(); if (stack.length) slideDir = 1; stack.push(s); render(); }
 function back() {
   if (stack.length <= 1) return;
-  stack.pop();
+  stack.pop(); slideDir = -1;
   const s = stack[stack.length - 1];
   if (s.build) { s.items = s.build(); s.sel = Math.min(s.sel, Math.max(0, s.items.length - 1)); }
   render();
@@ -588,7 +589,31 @@ function renderState() {
     ? '<path d="M2 1 L11 6 L2 11Z" fill="#2b66c8"/>'
     : '<rect x="2" y="1" width="3" height="10" fill="#2b66c8"/><rect x="7" y="1" width="3" height="10" fill="#2b66c8"/>';
 }
+/* Glissement : l'ancien écran sort d'un côté, le nouveau entre de l'autre (dir 1 = vers la gauche, -1 = vers la droite) */
+let slideDir = 0, slideT = 0;
 function render() {
+  const dir = slideDir; slideDir = 0;
+  const v = $('view');
+  let ghost = null;
+  if (dir && v.firstChild && !document.hidden) {
+    const old = document.querySelector('.ghost'); if (old) old.remove();
+    ghost = document.createElement('div'); ghost.className = 'ghost';
+    ghost.style.top = v.offsetTop + 'px'; ghost.style.height = v.offsetHeight + 'px';
+    while (v.firstChild) ghost.appendChild(v.firstChild);   // on garde l'ancien contenu tel quel
+    $('lcd').appendChild(ghost);
+  }
+  renderScreen();
+  if (!ghost) return;
+  const set = (el, x, tr) => { el.style.webkitTransition = el.style.transition = tr;
+    el.style.webkitTransform = el.style.transform = 'translate3d(' + x + '%,0,0)'; };
+  set(v, dir * 100, 'none'); set(ghost, 0, 'none');
+  void v.offsetWidth;                                       // point de départ posé avant d'animer
+  const tr = 'transform .25s ease-out, -webkit-transform .25s ease-out';
+  set(v, 0, tr); set(ghost, -dir * 100, tr);
+  clearTimeout(slideT);
+  slideT = setTimeout(() => { ghost.remove(); v.style.webkitTransition = v.style.transition = v.style.webkitTransform = v.style.transform = ''; }, 300);
+}
+function renderScreen() {
   const s = cur(), v = $('view');
   setBar(s.title); renderState();
   if (s.kind === 'now') return renderNow();
@@ -746,12 +771,13 @@ function next(auto) {
   if (qi < queue.length - 1) qi++;
   else if (settings.repeat === 'all' || !auto) qi = 0;
   else { au.pause(); au.currentTime = 0; renderState(); return; }
+  if (cur().kind === 'now') slideDir = 1;
   load(true);
 }
 function prev() {
   if (!queue.length) return;
   if (au.currentTime > 3 || qi === 0) { au.currentTime = 0; return; }
-  qi--; load(true);
+  qi--; if (cur().kind === 'now') slideDir = -1; load(true);
 }
 function stopAll() { au.pause(); au.removeAttribute('src'); queue = []; qi = -1; localStorage.removeItem('etat'); }
 au.addEventListener('ended', () => { if (settings.repeat === 'one') { au.currentTime = 0; au.play(); } else next(true); });

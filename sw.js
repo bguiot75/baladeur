@@ -1,5 +1,5 @@
 // Baladeur : l'app se lance même sans réseau (la musique, elle, est déjà dans le téléphone).
-var C = 'baladeur-v5';
+var C = 'baladeur-v6';
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(C).then(function (c) {
     return c.addAll(['./', './index.html']).then(function () {
