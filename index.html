@@ -18,7 +18,7 @@
   body.noir { --face1:#444; --face2:#0e0e0e; --wheel1:#333; --wheel2:#1a1a1a; --label:#d0d0d0;
     --center1:#3d3d3d; --center2:#1c1c1c; --rim:rgba(255,255,255,.08); }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; overflow:hidden; background:#000; touch-action:none;
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; touch-action:none; -webkit-text-size-adjust:100%;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
     font-family:"Helvetica Neue",Helvetica,Arial,sans-serif; }
   #face { position:fixed; top:0; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:center;
@@ -89,15 +89,47 @@
   .l-play { bottom:7%; left:30%; right:30%; height:16%; }
   .l-prev { left:5%; top:40%; width:18%; height:20%; }
   .l-next { right:5%; top:40%; width:18%; height:20%; }
+  /* Pochettes en 3D */
+  .flow { position:absolute; top:0; left:0; right:0; bottom:0; overflow:hidden;
+    background:linear-gradient(#000 0%, #1c1c1c 58%, #050505 100%); }
+  .cfStage { position:absolute; top:0; left:0; right:0; bottom:26%; -webkit-perspective:600px; perspective:600px; }
+  .cf { position:absolute; left:50%; top:50%; background:#333; will-change:transform;
+    -webkit-transition:-webkit-transform .35s ease-out; transition:transform .35s ease-out;
+    -webkit-box-reflect:below 1px linear-gradient(transparent 62%, rgba(255,255,255,.28)); }
+  .cf img, .cf svg { width:100%; height:100%; object-fit:cover; display:block; }
+  .cfTxt { position:absolute; left:0; right:0; bottom:8px; text-align:center; color:#fff; padding:0 10px; }
+  .cfTxt b { display:block; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cfTxt span { display:block; font-size:13px; color:#a8a8a8; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* Diaporama du menu : zoom lent sur la pochette */
+  .side img { -webkit-transform-origin:35% 40%; transform-origin:35% 40%;
+    -webkit-animation:kb 18s ease-in-out infinite alternate; animation:kb 18s ease-in-out infinite alternate; }
+  @-webkit-keyframes kb { from { -webkit-transform:scale(1.05); } to { -webkit-transform:scale(1.35) translate(-7%,-5%); } }
+  @keyframes kb { from { transform:scale(1.05); } to { transform:scale(1.35) translate(-7%,-5%); } }
+  /* Bouton Hold (verrouillage), en bas à droite de la façade */
+  #hold { position:absolute; right:14px; bottom:calc(env(safe-area-inset-bottom) + 12px); display:flex; align-items:center; gap:6px;
+    font-size:10px; font-weight:bold; letter-spacing:1px; color:var(--label); padding:8px 4px; }
+  #hold i { position:relative; width:30px; height:14px; border-radius:7px; background:#9a9a9a;
+    box-shadow:inset 0 1px 3px rgba(0,0,0,.5); -webkit-transition:background .15s; transition:background .15s; }
+  #hold i::after { content:""; position:absolute; top:1px; left:1px; width:12px; height:12px; border-radius:50%;
+    background:linear-gradient(#fff,#cfcfcf); -webkit-transition:left .15s; transition:left .15s; }
+  body.hold #hold i { background:#ff7a1a; }
+  body.hold #hold i::after { left:17px; }
+  #barLock { position:absolute; left:24px; top:5px; width:10px; height:13px; display:none; }
+  body.hold #barLock { display:block; }
+  .lockMsg { position:absolute; top:50%; left:50%; width:110px; margin:-45px 0 0 -55px; padding:12px 0; border-radius:10px;
+    background:rgba(0,0,0,.72); color:#fff; text-align:center; font-size:13px; font-weight:bold; z-index:50; pointer-events:none; }
+  .lockMsg svg { width:26px; height:32px; display:block; margin:0 auto 6px; }
+  #face, #face * { touch-action:none; }   /* pas de zoom ni de défilement de la page */
   #fi { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
 </style>
 </head>
 <body>
 <div id="face">
   <div id="lcd">
-    <div id="bar"><svg id="barState" viewBox="0 0 12 12"></svg><span id="barTitle">Baladeur</span><span id="barClock"></span></div>
+    <div id="bar"><svg id="barState" viewBox="0 0 12 12"></svg><svg id="barLock" viewBox="0 0 10 13"><path d="M2.5 6V4a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="#ff7a1a" stroke-width="1.6"/><rect x="0.5" y="6" width="9" height="6.5" rx="1.2" fill="#ff7a1a"/></svg><span id="barTitle">Baladeur</span><span id="barClock"></span></div>
     <div id="view"></div>
   </div>
+  <div id="hold"><span>HOLD</span><i></i></div>
   <div id="wheelBox">
     <div id="wheel">
       <div class="lbl l-menu">MENU</div>
@@ -372,10 +404,30 @@ function mainMenu() {
 }
 function musicMenu() {
   return screen('Musique', () => [
+    { label:'Pochettes', chev:true, act:() => push(flowScreen()) },
     { label:'Artistes', chev:true, act:() => push(artistsMenu()) },
     { label:'Albums', chev:true, act:() => push(albumsMenu(null)) },
-    { label:'Morceaux', chev:true, act:() => push(screen('Morceaux', () => songItems(byTitle()))) }
+    { label:'Morceaux', chev:true, act:() => push(screen('Morceaux', () => songItems(byTitle()))) },
+    { label:'Les plus écoutés', chev:true, act:() => push(statsScreen('Les plus écoutés', 'n')) },
+    { label:'Écoutés récemment', chev:true, act:() => push(statsScreen('Écoutés récemment', 'last')) }
   ], { split:true });
+}
+/* Statistiques d'écoute, gardées à part (nom + taille du fichier : ça marche aussi sans copie) */
+const stats = JSON.parse(localStorage.getItem('ecoutes') || '{}');
+const statKey = t => t.name + '|' + t.size;
+function countPlay(t) {
+  const k = statKey(t), s = stats[k] || (stats[k] = { n:0, last:0 });
+  s.n++; s.last = Date.now();
+  try { localStorage.setItem('ecoutes', JSON.stringify(stats)); } catch (e) {}
+}
+function statsScreen(title, by) {
+  return screen(title, () => {
+    const list = tracks.filter(t => stats[statKey(t)])
+      .sort((a, b) => stats[statKey(b)][by] - stats[statKey(a)][by] || stats[statKey(b)].last - stats[statKey(a)].last)
+      .slice(0, 25);
+    if (!list.length) return [{ label:'Rien d’écouté pour l’instant', dis:true }];
+    return list.map((t, i) => ({ label:t.title, val:by === 'n' ? String(stats[statKey(t)].n) : '', act:() => { playList(list, i); openNow(); } }));
+  }, { split:true });
 }
 function artistsMenu() {
   return screen('Artistes', () => {
@@ -399,6 +451,81 @@ function albumsMenu() {
     return albums.map(a => ({ label:a, chev:true, act:() => push(albumScreen(a, () => tracks.filter(t => t.album === a))) }));
   });
 }
+/* Pochettes : albums en 3D qui défilent (molette ou doigt), bouton central = ouvrir l'album */
+function flowScreen() {
+  const s = screen('Pochettes', null, { kind:'flow', albums:[] });
+  s.build = () => {
+    s.albums = uniq(tracks.map(t => t.album));
+    s.sel = Math.min(s.sel, Math.max(0, s.albums.length - 1));
+    return s.albums.map(a => ({ label:a }));   // pour garder la sélection au retour
+  };
+  return s;
+}
+const albumArtist = a => { const t = tracks.find(x => x.album === a); return t ? (t.albumArtist || t.artist) : ''; };
+function openFlowAlbum(s) { const a = s.albums[s.sel]; if (a != null) push(albumScreen(a, () => tracks.filter(t => t.album === a))); }
+function renderFlow() {
+  const s = cur(), v = $('view');
+  let box = v.querySelector('.flow');
+  if (!box) {
+    v.innerHTML = '<div class="flow"><div class="cfStage"></div><div class="cfTxt"><b></b><span></span></div></div>';
+    box = v.querySelector('.flow'); box._pool = new Map();
+  }
+  const pool = box._pool, stage = box.querySelector('.cfStage');
+  if (!s.albums.length) {
+    box.querySelector('.cfTxt b').textContent = 'Aucun album';
+    box.querySelector('.cfTxt span').textContent = 'Importe d’abord de la musique';
+    return;
+  }
+  // on ne dessine que les pochettes proches (léger pour l'iPhone 7)
+  const size = Math.round(Math.min(stage.clientHeight * 0.78, v.clientWidth * 0.46));
+  const lo = Math.max(0, s.sel - 5), hi = Math.min(s.albums.length - 1, s.sel + 5);
+  pool.forEach((el, i) => { if (i < lo || i > hi || el._album !== s.albums[i]) { el.remove(); pool.delete(i); } });
+  for (let i = lo; i <= hi; i++) {
+    let el = pool.get(i);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'cf'; el._album = s.albums[i]; el._i = i;
+      el.innerHTML = coverHTML({ album:s.albums[i] });
+      stage.appendChild(el); pool.set(i, el);
+    }
+    const d = i - s.sel, ad = Math.abs(d), sg = d > 0 ? 1 : d < 0 ? -1 : 0;
+    const x = d === 0 ? 0 : sg * (size * 0.62 + (ad - 1) * size * 0.28);
+    el.style.width = el.style.height = size + 'px';
+    el.style.marginLeft = el.style.marginTop = (-size / 2) + 'px';
+    const tf = 'translateX(' + x + 'px) translateZ(' + (d ? -size * 0.55 : 0) + 'px) rotateY(' + (-sg * 70) + 'deg)';
+    el.style.webkitTransform = tf; el.style.transform = tf;
+    el.style.zIndex = 100 - ad;
+  }
+  box.querySelector('.cfTxt b').textContent = s.albums[s.sel];
+  box.querySelector('.cfTxt span').textContent = albumArtist(s.albums[s.sel]);
+}
+/* Glisser le doigt sur l'écran pour faire défiler ; toucher une pochette pour la choisir / l'ouvrir */
+(function flowSwipe() {
+  const v = $('view'); let g = null;
+  v.addEventListener('pointerdown', e => {
+    if (cur().kind !== 'flow' || !cur().albums.length) return;
+    audioOn(); g = { x:e.clientX, base:cur().sel, moved:false };
+    try { v.setPointerCapture(e.pointerId); } catch (x) {}
+  });
+  v.addEventListener('pointermove', e => {
+    if (!g) return;
+    const s = cur(), dx = g.x - e.clientX, step = Math.max(28, v.clientWidth * 0.15);
+    if (Math.abs(dx) > 8) g.moved = true;
+    const n = Math.max(0, Math.min(s.albums.length - 1, g.base + Math.round(dx / step)));
+    if (n !== s.sel) { s.sel = n; clickSound(); renderFlow(); }
+  });
+  const up = e => {
+    if (!g) return;
+    const moved = g.moved; g = null;
+    if (moved || cur().kind !== 'flow') return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY), cf = hit && hit.closest && hit.closest('.cf');
+    if (!cf) return;
+    const s = cur();
+    if (cf._i === s.sel) openFlowAlbum(s); else { s.sel = cf._i; clickSound(); renderFlow(); }
+  };
+  v.addEventListener('pointerup', up);
+  v.addEventListener('pointercancel', () => { g = null; });
+})();
+
 /* Un album : ses morceaux, puis « Supprimer… » en bas de liste */
 function albumScreen(title, getList) {
   return screen(title, () => {
@@ -466,6 +593,7 @@ function render() {
   setBar(s.title); renderState();
   if (s.kind === 'now') return renderNow();
   if (s.kind === 'import') return renderImport();
+  if (s.kind === 'flow') return renderFlow();
   const rows = Math.max(1, Math.floor(v.clientHeight / ROW_H));
   if (s.sel < s.top) s.top = s.sel;
   if (s.sel >= s.top + rows) s.top = s.sel - rows + 1;
@@ -480,9 +608,22 @@ function render() {
     h += '<div class="scroll" style="top:' + y + 'px;height:' + hh + 'px"></div>';
   }
   h += '</div>';
-  if (s.split) h += '<div class="side">' + coverHTML(queue[qi] || tracks[0]) + '</div>';
+  if (s.split) h += '<div class="side">' + coverHTML(sideTrack()) + '</div>';
   v.innerHTML = h;
 }
+/* Panneau de droite du menu : le morceau en cours, sinon un diaporama de tes pochettes */
+let kbIdx = 0;
+function sideTrack() {
+  if (queue[qi]) return queue[qi];
+  const al = Object.keys(albumCover);
+  return al.length ? { album:al[kbIdx % al.length] } : tracks[0];
+}
+setInterval(() => {
+  const s = cur();
+  if (!s || !s.split || queue[qi] || Object.keys(albumCover).length < 2) return;
+  kbIdx++;
+  const side = document.querySelector('.side'); if (side) side.innerHTML = coverHTML(sideTrack());
+}, 9000);
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function renderNow() {
   const t = queue[qi];
@@ -617,6 +758,13 @@ au.addEventListener('ended', () => { if (settings.repeat === 'one') { au.current
 au.addEventListener('play', renderState);
 au.addEventListener('pause', () => { renderState(); saveState(); });
 au.addEventListener('timeupdate', updateProgress);
+// une écoute compte après 30 s (ou la moitié d'un morceau court)
+let counted = false;
+au.addEventListener('loadstart', () => { counted = false; });
+au.addEventListener('timeupdate', () => {
+  if (counted || !queue[qi]) return;
+  if (au.currentTime > 30 || (au.duration && au.currentTime > au.duration / 2)) { counted = true; countPlay(queue[qi]); }
+});
 
 /* Écran verrouillé : titre, artiste, pochette et commandes */
 function setMeta(t) {
@@ -674,6 +822,9 @@ function rotate(dir) {
   if (s.kind === 'list') {
     const n = Math.max(0, Math.min(s.items.length - 1, s.sel + dir));
     if (n !== s.sel) { s.sel = n; clickSound(); render(); }
+  } else if (s.kind === 'flow') {
+    const n = Math.max(0, Math.min(s.albums.length - 1, s.sel + dir));
+    if (n !== s.sel) { s.sel = n; clickSound(); renderFlow(); }
   } else if (s.kind === 'import' && !importing) {
     const n = Math.max(0, Math.min(IMPORT_OPTS.length - 1, s.sel + dir));
     if (n !== s.sel) { s.sel = n; clickSound(); render(); }
@@ -687,6 +838,7 @@ function select() {
   if (s.kind === 'list') { const it = s.items[s.sel]; if (it && !it.dis && it.act) it.act(); }
   else if (s.kind === 'now') togglePlay();
   else if (s.kind === 'import' && !importing) chooseImport(s.sel);
+  else if (s.kind === 'flow') openFlowAlbum(s);
 }
 const BUTTONS = { menu:back, next:() => next(false), prev, play:togglePlay };
 
@@ -728,6 +880,49 @@ const BUTTONS = { menu:back, next:() => next(false), prev, play:togglePlay };
   };
   w.addEventListener('pointerup', end);
   w.addEventListener('pointercancel', () => { if (g && g.el) g.el.classList.remove('down'); g = null; });
+})();
+
+/* Anti-zoom iPhone : Safari ignore « user-scalable=no », on bloque donc
+   le pincement à deux doigts et le double-tap directement. */
+(function noZoom() {
+  const stop = e => e.preventDefault();
+  ['gesturestart', 'gesturechange', 'gestureend', 'dblclick'].forEach(t => document.addEventListener(t, stop, { passive:false }));
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive:false });
+  let last = 0;
+  document.addEventListener('touchend', e => {
+    const now = Date.now();
+    // second toucher rapide : on empêche le zoom, mais on transmet quand même l'appui
+    if (now - last < 350) {
+      e.preventDefault();
+      const el = e.target.closest && e.target.closest('.opt');
+      if (el) el.click();
+    }
+    last = now;
+  }, { passive:false });
+})();
+
+/* Hold : verrouille la molette et l'écran (anti-appuis dans la poche) */
+(function holdSwitch() {
+  const apply = () => document.body.classList.toggle('hold', !!settings.hold);
+  let msgT = 0;
+  const flash = () => {
+    let m = document.querySelector('.lockMsg');
+    if (!m) { m = document.createElement('div'); m.className = 'lockMsg'; $('lcd').appendChild(m); }
+    m.innerHTML = $('barLock').outerHTML.replace('id="barLock"', '') + 'Verrouillé';
+    clearTimeout(msgT); msgT = setTimeout(() => m.remove(), 1200);
+  };
+  $('hold').addEventListener('click', () => {
+    settings.hold = !settings.hold; saveSettings(); apply(); clickSound();
+    const m = document.querySelector('.lockMsg'); if (m) m.remove();
+  });
+  // tant que Hold est mis, tout appui ailleurs est ignoré
+  const block = e => {
+    if (!settings.hold || (e.target.closest && e.target.closest('#hold'))) return;
+    e.stopPropagation(); if (e.cancelable) e.preventDefault();
+    if (e.type === 'pointerdown' || e.type === 'keydown') flash();
+  };
+  ['pointerdown', 'pointermove', 'pointerup', 'click', 'keydown'].forEach(t => window.addEventListener(t, block, true));
+  apply();
 })();
 
 /* Clavier (pour l'ordinateur) */
